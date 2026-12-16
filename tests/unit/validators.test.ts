@@ -1,8 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { saleSchema } from "../../src/modules/sales/sale.validator.js";
 import { feedbackSchema } from "../../src/modules/feedback/feedback.validator.js";
+import { courseSalePatchSchema } from "../../src/modules/courses/course-sale.validator.js";
 
 describe("module validators", () => {
+    it("leaves the discount unchanged when only the course sale's card plan changes", () => {
+        expect(courseSalePatchSchema.parse({ cardTypeId: "plan-1" })).toEqual({
+            cardTypeId: "plan-1",
+        });
+        expect(courseSalePatchSchema.parse({ cardTypeId: null, discount: 0 })).toEqual({
+            cardTypeId: null,
+            discount: 0,
+        });
+    });
+
     it("accepts a sale submission with multiple individually priced items", () => {
         const parsed = saleSchema.safeParse({
             date: "2026-09-24",

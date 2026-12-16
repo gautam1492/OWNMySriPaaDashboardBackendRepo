@@ -3,10 +3,11 @@ import { MESSAGES } from "../../constants/messages.js";
 import { ApiError } from "../../utils/ApiError.js";
 import { writeAudit } from "../audit/audit.service.js";
 import * as branchRepository from "./branch.repository.js";
-import type { CreateBranchInput } from "./branch.types.js";
+import type { CreateBranchInput, UpdateBranchInput } from "./branch.types.js";
 import type { RequestMeta } from "../../types/common.types.js";
 import type { AuthUser } from "../../types/common.types.js";
 import { isCrossBranchRole } from "../../constants/roles.js";
+import { ensureBranchAccess } from "./branch-access.js";
 
 function auditMeta(actorId: string, meta?: RequestMeta) {
     return { userId: actorId, ipAddress: meta?.ip, userAgent: meta?.userAgent };
@@ -20,6 +21,27 @@ export async function listActive(user: AuthUser) {
 
 export async function create(input: CreateBranchInput) {
     return branchRepository.create(input);
+}
+
+export async function updateBranch(
+    user: AuthUser,
+    id: string,
+    input: UpdateBranchInput,
+    meta?: RequestMeta,
+) {
+    const existing = await ensureBranchAccess(user, id);
+    const updated = await branchRepository.update(id, input);
+    await writeAudit({
+        ...auditMeta(user.id, meta),
+        action: "BRANCH_UPDATED",
+        resourceType: "BRANCH",
+        resourceId: id,
+        metadata: {
+            previous: { name: existing.name, code: existing.code },
+            updated: { name: updated.name, code: updated.code },
+        },
+    });
+    return updated;
 }
 
 export async function getActiveById(id: string) {

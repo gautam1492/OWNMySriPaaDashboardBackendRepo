@@ -8,6 +8,7 @@ export default defineConfig({
             // in that test transport even when the developer .env is production.
             LOG_LEVEL: "silent",
             COOKIE_SECURE: "false",
+            COOKIE_SAME_SITE: "lax",
         },
     },
 });

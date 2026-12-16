@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { HTTP_STATUS } from "../../constants/httpStatus.js";
 import { MESSAGES } from "../../constants/messages.js";
 import { ApiError } from "../../utils/ApiError.js";
@@ -91,7 +92,15 @@ export async function update(
 export async function deleteItem(actorId: string, id: string, meta?: RequestMeta) {
     const existing = await itemRepository.findById(id);
     if (!existing) throw new ApiError(HTTP_STATUS.NOT_FOUND, MESSAGES.ITEM_NOT_FOUND);
-    await itemRepository.remove(id);
+    try {
+        await itemRepository.remove(id);
+    } catch (error) {
+        // P2003: sale lines still point at this product.
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2003") {
+            throw new ApiError(HTTP_STATUS.CONFLICT, MESSAGES.ITEM_HAS_SALES);
+        }
+        throw error;
+    }
     await writeAudit({
         userId: actorId,
         action: "ITEM_DELETED",

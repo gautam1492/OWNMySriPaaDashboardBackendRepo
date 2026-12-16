@@ -5,7 +5,7 @@ export async function list(params: { where: Prisma.ItemWhereInput; skip: number;
     const [items, total] = await prisma.$transaction([
         prisma.item.findMany({
             where: params.where,
-            orderBy: { name: "asc" },
+            orderBy: [{ name: "asc" }, { id: "asc" }],
             skip: params.skip,
             take: params.take,
         }),

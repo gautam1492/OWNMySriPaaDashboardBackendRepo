@@ -52,14 +52,21 @@ async function claimDelivery(userId: string, businessDate: string, now: Date) {
 
 export async function sendDailyDataReminders(now = new Date()) {
     const { date, time } = businessClock(now);
-    if (time < env.DAILY_DATA_REMINDER_TIME) return;
+    const result = {
+        businessDate: date,
+        due: time >= env.DAILY_DATA_REMINDER_TIME,
+        sent: 0,
+        skipped: 0,
+        failed: 0,
+    };
+    if (!result.due) return result;
 
     const branches = await prisma.branch.findMany({
         where: { isActive: true },
         select: { id: true, name: true },
         orderBy: { name: "asc" },
     });
-    if (!branches.length) return;
+    if (!branches.length) return result;
 
     const dateWhere = dateBounds(date);
     const [visitRows, saleRows] = await Promise.all([
@@ -81,7 +88,7 @@ export async function sendDailyDataReminders(now = new Date()) {
         ];
         return missing.length ? [{ ...branch, missing }] : [];
     });
-    if (!incomplete.length) return;
+    if (!incomplete.length) return result;
 
     const directors = await prisma.user.findMany({
         where: {
@@ -122,7 +129,11 @@ export async function sendDailyDataReminders(now = new Date()) {
         if (!report.length) continue;
 
         try {
-            if (!(await claimDelivery(recipient.id, date, now))) continue;
+            const claimedAt = new Date();
+            if (!(await claimDelivery(recipient.id, date, claimedAt))) {
+                result.skipped++;
+                continue;
+            }
             const details = report.map(
                 ({ name, missing }) => `${name}: missing ${missing.join(" and ")}`,
             );
@@ -132,11 +143,16 @@ export async function sendDailyDataReminders(now = new Date()) {
                 `Daily entries are missing for ${report.length} ${report.length === 1 ? "branch" : "branches"}`,
                 [`Business date: ${date}`, ...details],
             );
-            await prisma.dailyDataReminderDelivery.updateMany({
-                where: { userId: recipient.id, businessDate: date, claimedAt: now, sentAt: null },
+            const recorded = await prisma.dailyDataReminderDelivery.updateMany({
+                where: { userId: recipient.id, businessDate: date, claimedAt, sentAt: null },
                 data: { sentAt: new Date(), claimedAt: null },
             });
+            if (!recorded.count) {
+                throw new Error("Reminder delivery claim was lost before recording the send");
+            }
+            result.sent++;
         } catch (error) {
+            result.failed++;
             logger.error(
                 { ...safeErrorMetadata(error), recipientId: recipient.id, businessDate: date },
                 "Daily data reminder delivery failed",
@@ -144,4 +160,5 @@ export async function sendDailyDataReminders(now = new Date()) {
             // Keep the claim until its lease expires to prevent rapid retry/email storms.
         }
     }
+    return result;
 }

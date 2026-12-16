@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { HTTP_STATUS } from "../../constants/httpStatus.js";
 import { MESSAGES } from "../../constants/messages.js";
 import { ApiError } from "../../utils/ApiError.js";
@@ -75,7 +76,17 @@ export async function update(
 export async function remove(user: AuthUser, id: string, meta?: RequestMeta) {
     const found = await cardTypeRepository.findById(id);
     if (!found) throw new ApiError(HTTP_STATUS.NOT_FOUND, MESSAGES.BRANCH_NOT_FOUND);
-    await cardTypeRepository.remove(id);
+    try {
+        await cardTypeRepository.remove(id);
+    } catch (error) {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2003") {
+            throw new ApiError(
+                HTTP_STATUS.CONFLICT,
+                "This Card Plan is used by sales. Deactivate it to hide it from new sales.",
+            );
+        }
+        throw error;
+    }
     await writeAudit({
         userId: user.id,
         action: "CARD_TYPE_DELETED",

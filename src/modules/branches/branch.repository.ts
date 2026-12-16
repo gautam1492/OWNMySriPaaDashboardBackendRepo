@@ -1,4 +1,5 @@
 import { prisma } from "../../config/database.js";
+import type { UpdateBranchInput } from "./branch.types.js";
 
 export async function findById(id: string) {
     return prisma.branch.findUnique({ where: { id } });
@@ -29,4 +30,8 @@ export async function create(data: { name: string; code: string }) {
 
 export async function remove(id: string) {
     return prisma.branch.delete({ where: { id } });
+}
+
+export async function update(id: string, data: UpdateBranchInput) {
+    return prisma.branch.update({ where: { id }, data });
 }

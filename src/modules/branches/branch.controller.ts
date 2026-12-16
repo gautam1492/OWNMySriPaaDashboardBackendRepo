@@ -22,3 +22,13 @@ export async function remove(req: Request, res: Response) {
     await branchService.deleteBranch(req.user!.id, String(req.params.id), getRequestMeta(req));
     return ApiResponse.success(res, null, MESSAGES.BRANCH_DELETED);
 }
+
+export async function update(req: Request, res: Response) {
+    const branch = await branchService.updateBranch(
+        req.user!,
+        String(req.params.id),
+        req.body,
+        getRequestMeta(req),
+    );
+    return ApiResponse.success(res, branch, MESSAGES.BRANCH_UPDATED);
+}

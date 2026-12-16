@@ -1,8 +1,10 @@
 import { EntryType, ItemType, Prisma } from "@prisma/client";
+import { logger } from "../../config/logger.js";
 import { HTTP_STATUS } from "../../constants/httpStatus.js";
 import { MESSAGES } from "../../constants/messages.js";
 import { asDate } from "../../utils/dates.js";
 import { calculateMedicineTotals, roundMoney } from "../../utils/financial.js";
+import { safeErrorMetadata } from "../../utils/safeError.js";
 import { ApiError } from "../../utils/ApiError.js";
 import { branchFilter } from "../../utils/branchScope.js";
 import { ensureBranchAccess } from "../branches/branch-access.js";
@@ -25,13 +27,23 @@ function expectedItemType(entryType: EntryType): ItemType {
     return entryType === EntryType.OTC ? ItemType.OTC : ItemType.MEDICINE;
 }
 
-async function buildSaleItems(input: SaleInput) {
-    if (!input.items?.length) {
-        throw new ApiError(HTTP_STATUS.UNPROCESSABLE, MESSAGES.SALE_ENTRY_INVALID);
+// The sale is already saved: failing the request here would invite a duplicate entry.
+async function auditSavedSale(entry: Parameters<typeof writeAudit>[0]) {
+    try {
+        await writeAudit(entry);
+    } catch (error) {
+        logger.error({ ...safeErrorMetadata(error), audit: entry }, "Sale audit entry failed");
     }
+}
+
+// `saved` maps products already on the edited sale to their stored names. They stay
+// valid even if the catalogue has since deactivated, renamed or retyped them.
+async function buildSaleItems(input: SaleInput, saved = new Map<string, string>()) {
     // Repeated catalog items are valid on separate receipt lines. Compare the
     // fetched active items with unique IDs so duplicates do not look missing.
-    const itemIds = [...new Set(input.items.map((item) => item.itemId))];
+    const itemIds = [...new Set(input.items.map((item) => item.itemId))].filter(
+        (itemId) => !saved.has(itemId),
+    );
     const items = await itemRepository.findActiveByIds(itemIds);
     if (items.length !== itemIds.length) {
         throw new ApiError(HTTP_STATUS.UNPROCESSABLE, MESSAGES.ITEMS_INACTIVE);
@@ -39,16 +51,17 @@ async function buildSaleItems(input: SaleInput) {
     const expected = expectedItemType(input.entryType);
     const itemMap = new Map(items.map((item) => [item.id, item]));
     const lineItems = input.items.map((item, index) => {
+        const savedName = saved.get(item.itemId);
         const catalogue = itemMap.get(item.itemId);
-        if (!catalogue || catalogue.type !== expected) {
+        if (savedName === undefined && catalogue?.type !== expected) {
             throw new ApiError(HTTP_STATUS.UNPROCESSABLE, MESSAGES.ITEM_TYPE_MISMATCH);
         }
         const unitPrice = roundMoney(Number(item.unitPrice));
         const totalPrice = roundMoney(unitPrice * item.unitSold);
         ensureSaleAmountFits(totalPrice, `items.${index}.unitPrice`);
         return {
-            item: { connect: { id: catalogue.id } },
-            itemNameSnapshot: catalogue.name,
+            item: { connect: { id: item.itemId } },
+            itemNameSnapshot: savedName ?? catalogue!.name,
             unitSold: item.unitSold,
             unitPrice,
             totalPrice,
@@ -75,7 +88,7 @@ export async function createSale(user: AuthUser, input: SaleInput, meta?: Reques
         updatedById: user.id,
         items: { create: payload.items },
     });
-    await writeAudit({
+    await auditSavedSale({
         userId: user.id,
         action: "SALE_CREATED",
         resourceType: "SALE",
@@ -91,7 +104,13 @@ export async function updateSale(user: AuthUser, id: string, input: SaleInput, m
     if (!existing) throw new ApiError(HTTP_STATUS.NOT_FOUND, MESSAGES.SALE_NOT_FOUND);
     await ensureBranchAccess(user, existing.branchId);
     await ensureBranchAccess(user, input.branchId);
-    const payload = await buildSaleItems(input);
+    // Changing the sale type means picking products again, under the normal rules.
+    const saved = new Map(
+        input.entryType === existing.entryType
+            ? existing.items.map((item) => [item.itemId, item.itemNameSnapshot])
+            : [],
+    );
+    const payload = await buildSaleItems(input, saved);
     const updated = await saleRepository.replaceItemsAndUpdate(
         id,
         {
@@ -103,11 +122,19 @@ export async function updateSale(user: AuthUser, id: string, input: SaleInput, m
         },
         payload.items,
     );
-    await writeAudit({
+    const snapshot = (sale: typeof updated) => ({
+        date: sale.date.toISOString().slice(0, 10),
+        entryType: sale.entryType,
+        totalAmount: sale.totalAmount.toString(),
+        branchId: sale.branchId,
+        branchName: sale.branch.name,
+    });
+    await auditSavedSale({
         userId: user.id,
         action: "SALE_UPDATED",
         resourceType: "SALE",
         resourceId: updated.id,
+        metadata: { before: snapshot(existing), after: snapshot(updated) },
         ipAddress: meta?.ip,
         userAgent: meta?.userAgent,
     });
@@ -148,7 +175,7 @@ export async function getSale(user: AuthUser, id: string) {
 export async function deleteSale(user: AuthUser, id: string, meta?: RequestMeta) {
     const item = await getSale(user, id);
     await saleRepository.remove(item.id);
-    await writeAudit({
+    await auditSavedSale({
         userId: user.id,
         action: "SALE_DELETED",
         resourceType: "SALE",

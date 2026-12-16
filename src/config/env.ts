@@ -20,6 +20,7 @@ const envSchema = z
             .string()
             .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
             .default("20:00"),
+        DAILY_DATA_REMINDER_SCHEDULER: z.enum(["server", "cron"]).default("server"),
         BUSINESS_TIMEZONE: z.string().default("Asia/Kolkata"),
         COOKIE_SECURE: z.enum(["true", "false"]).optional(),
         COOKIE_SAME_SITE: z.enum(["strict", "lax", "none"]).optional(),

@@ -1,183 +1,94 @@
 import "dotenv/config";
-import { Prisma, PrismaClient, RoleName, ItemType, ServiceType } from "@prisma/client";
+import { PrismaClient, RoleName } from "@prisma/client";
 import bcrypt from "bcryptjs";
-import { BRANCH_SEEDS, ROLES } from "../src/constants/index.js";
+import { z } from "zod";
+import { ROLES } from "../src/constants/index.js";
 import { PERMISSIONS } from "../src/constants/permissions.js";
 
 const prisma = new PrismaClient();
 
-if (process.env.NODE_ENV === "production") {
-    throw new Error("The demo account seeder is disabled in production.");
-}
-
-function requiredDemoPassword(key: string) {
-    const password = process.env[key];
-    if (!password || password.length < 8) {
+async function main() {
+    const settings = z
+        .object({
+            SEED_SUPER_ADMIN_EMAIL: z.string().trim().toLowerCase().email().max(255),
+            SEED_SUPER_ADMIN_NAME: z.string().trim().min(2).max(160).default("Super Admin"),
+            SEED_SUPER_ADMIN_PASSWORD: z.string().min(12).max(72),
+        })
+        .safeParse(process.env);
+    if (!settings.success) {
         throw new Error(
-            `${key} must be set to a password of at least 8 characters to seed demo users.`,
+            "Configure SEED_SUPER_ADMIN_EMAIL, SEED_SUPER_ADMIN_NAME (optional), and SEED_SUPER_ADMIN_PASSWORD (12–72 characters).",
         );
     }
-    return password;
-}
-
-const TEST_USERS = [
-    {
-        name: "Super Admin",
-        email: "superadmin@sripaa.local",
-        password: requiredDemoPassword("SEED_SUPER_ADMIN_PASSWORD"),
-        role: ROLES.SUPER_ADMIN,
-        branchCodes: [],
-    },
-    {
-        name: "Admin User",
-        email: "admin@sripaa.local",
-        password: requiredDemoPassword("SEED_ADMIN_PASSWORD"),
-        role: ROLES.ADMIN,
-        branchCodes: [],
-    },
-    {
-        name: "Director User",
-        email: "director@sripaa.local",
-        password: requiredDemoPassword("SEED_DIRECTOR_PASSWORD"),
-        role: ROLES.DIRECTOR,
-        branchCodes: ["BLR", "DVG"],
-    },
-    {
-        name: "Finance User",
-        email: "finance@sripaa.local",
-        password: requiredDemoPassword("SEED_FINANCE_PASSWORD"),
-        role: ROLES.ACCOUNTS_FINANCE,
-        branchCodes: ["BLR"],
-    },
-    {
-        name: "Data Entry User",
-        email: "dataentry@sripaa.local",
-        password: requiredDemoPassword("SEED_DATA_ENTRY_PASSWORD"),
-        role: ROLES.DATA_ENTRY,
-        branchCodes: ["DVG"],
-    },
-    {
-        name: "Auditor User",
-        email: "auditor@sripaa.local",
-        password: requiredDemoPassword("SEED_AUDITOR_PASSWORD"),
-        role: ROLES.VIEWER_AUDITOR,
-        branchCodes: ["BLR", "DVG", "SHM", "YOR", "DEV"],
-    },
-] as const;
-
-async function main() {
-    const roles = new Map<string, { id: string }>();
-    for (const name of Object.values(ROLES)) {
-        const role = await prisma.role.upsert({
-            where: { name: name as RoleName },
-            update: {},
-            create: { name: name as RoleName },
-        });
-        roles.set(name, role);
+    const {
+        SEED_SUPER_ADMIN_EMAIL: email,
+        SEED_SUPER_ADMIN_NAME: name,
+        SEED_SUPER_ADMIN_PASSWORD: password,
+    } = settings.data;
+    if (Buffer.byteLength(password, "utf8") > 72) {
+        throw new Error("SEED_SUPER_ADMIN_PASSWORD must not exceed 72 UTF-8 bytes.");
     }
+    const passwordHash = await bcrypt.hash(password, 12);
 
-    const permissions = await Promise.all(
-        Object.values(PERMISSIONS).map((key) =>
-            prisma.permission.upsert({
-                where: { key },
-                update: { name: key },
-                create: { key, name: key },
-            }),
-        ),
+    const created = await prisma.$transaction(
+        async (tx) => {
+            for (const role of Object.values(ROLES)) {
+                await tx.role.upsert({
+                    where: { name: role as RoleName },
+                    update: {},
+                    create: { name: role as RoleName },
+                });
+            }
+            for (const key of Object.values(PERMISSIONS)) {
+                await tx.permission.upsert({
+                    where: { key },
+                    update: {},
+                    create: { key, name: key },
+                });
+            }
+            const existing = await tx.user.findUnique({
+                where: { email },
+                include: { role: true },
+            });
+            if (existing) {
+                if (existing.role.name !== ROLES.SUPER_ADMIN) {
+                    throw new Error(
+                        "The configured bootstrap email already belongs to a different role.",
+                    );
+                }
+                return false;
+            }
+            // Bootstrap creates only the first account. Later accounts use invitations.
+            if (await tx.user.count()) {
+                throw new Error(
+                    "Accounts already exist. Use the existing Super Admin to manage access.",
+                );
+            }
+            const role = await tx.role.findUniqueOrThrow({ where: { name: ROLES.SUPER_ADMIN } });
+            await tx.user.create({
+                data: {
+                    email,
+                    name,
+                    passwordHash,
+                    roleId: role.id,
+                    isActive: true,
+                    isVerified: true,
+                },
+            });
+            return true;
+        },
+        { timeout: 30_000 },
     );
-
-    const branches = new Map<string, { id: string }>();
-    for (const branch of BRANCH_SEEDS) {
-        const saved = await prisma.branch.upsert({
-            where: { code: branch.code },
-            update: { name: branch.name, isActive: true },
-            create: branch,
-        });
-        branches.set(branch.code, saved);
-    }
-
-    const users = new Map<string, { id: string }>();
-    for (const testUser of TEST_USERS) {
-        const role = roles.get(testUser.role);
-        if (!role) throw new Error(`Missing seeded role: ${testUser.role}`);
-        const user = await prisma.user.upsert({
-            where: { email: testUser.email },
-            update: {
-                name: testUser.name,
-                passwordHash: await bcrypt.hash(testUser.password, 12),
-                roleId: role.id,
-                isActive: true,
-                isVerified: true,
-            },
-            create: {
-                name: testUser.name,
-                email: testUser.email,
-                passwordHash: await bcrypt.hash(testUser.password, 12),
-                roleId: role.id,
-                isActive: true,
-                isVerified: true,
-            },
-        });
-        users.set(testUser.role, user);
-        await prisma.userBranch.deleteMany({ where: { userId: user.id } });
-        const assignedBranches = testUser.branchCodes.map((code) => {
-            const branch = branches.get(code);
-            if (!branch) throw new Error(`Missing seeded branch: ${code}`);
-            return { userId: user.id, branchId: branch.id };
-        });
-        if (assignedBranches.length) await prisma.userBranch.createMany({ data: assignedBranches });
-    }
-
-    const superAdmin = users.get(ROLES.SUPER_ADMIN);
-    if (!superAdmin) throw new Error("Missing seeded Super Admin user");
-    await prisma.userPermission.deleteMany({ where: { userId: superAdmin.id } });
-    await prisma.userPermission.createMany({
-        data: permissions.map((permission) => ({
-            userId: superAdmin.id,
-            permissionId: permission.id,
-            grantedById: superAdmin.id,
-        })),
-    });
-
-    const itemSeeds = [
-        { name: "Ashwagandha Tablets", type: ItemType.MEDICINE },
-        { name: "Triphala Churna", type: ItemType.MEDICINE },
-        { name: "Brahmi Capsules", type: ItemType.MEDICINE },
-        { name: "Neem Capsules", type: ItemType.MEDICINE },
-        { name: "Ginger Candy", type: ItemType.OTC },
-        { name: "Herbal Tea", type: ItemType.OTC },
-    ];
-    for (const item of itemSeeds) {
-        await prisma.item.upsert({
-            where: { name_type: { name: item.name, type: item.type } },
-            update: { isActive: true },
-            create: item,
-        });
-    }
-
-    const serviceSeeds = [
-        { name: "Consultation", type: ServiceType.CONSULTATION },
-        { name: "Therapy", type: ServiceType.THERAPY },
-    ];
-    for (const service of serviceSeeds) {
-        await prisma.service.upsert({
-            where: { name: service.name },
-            update: { type: service.type, isActive: true },
-            create: service,
-        });
-    }
-
-    console.log(
-        `Seeded ${roles.size} roles, ${permissions.length} permissions, ${branches.size} branches, ${users.size} test users, ${itemSeeds.length} items, and ${serviceSeeds.length} services.`,
+    console.info(
+        created ? "Initial Super Admin created." : "Super Admin already exists; account preserved.",
     );
 }
 
 main()
-    .catch((error) => {
-        console.error("Database seed failed.", {
-            errorType: error instanceof Error ? error.name : "UnknownError",
-            code: error instanceof Prisma.PrismaClientKnownRequestError ? error.code : undefined,
-        });
+    .catch(() => {
+        console.error(
+            "Bootstrap failed. Check seed configuration and database availability. No credentials are logged.",
+        );
         process.exitCode = 1;
     })
-    .finally(async () => prisma.$disconnect());
+    .finally(() => prisma.$disconnect());

@@ -447,6 +447,7 @@ model CardType {
   defaultPrice Decimal    @db.Decimal(12, 2)
   isActive     Boolean    @default(true)
   sales        CardSale[]
+  courseSales  CourseSale[]
   createdAt    DateTime   @default(now())
   updatedAt    DateTime   @updatedAt
 
@@ -495,6 +496,8 @@ model CourseSale {
   totalAmount     Decimal            @db.Decimal(12, 2)
   customerId      String             @db.VarChar(160)
   membershipType  CardMembershipType
+  cardTypeId      String?
+  cardType        CardType?          @relation(fields: [cardTypeId], references: [id], onDelete: Restrict)
   createdById     String
   updatedById     String
 
@@ -504,6 +507,7 @@ model CourseSale {
   @@index([purchaseDate])
   @@index([courseId])
   @@index([courseDoctorId])
+  @@index([cardTypeId])
 }
 
 model CardSale {

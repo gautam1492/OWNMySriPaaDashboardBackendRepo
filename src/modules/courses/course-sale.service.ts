@@ -3,6 +3,7 @@ import { MESSAGES } from "../../constants/messages.js";
 import { asDate } from "../../utils/dates.js";
 import { ApiError } from "../../utils/ApiError.js";
 import { writeAudit } from "../audit/audit.service.js";
+import { findById as findCardType } from "../cards/card-type.repository.js";
 import * as courseSaleRepository from "./course-sale.repository.js";
 import type {
     AuthUser,
@@ -10,6 +11,13 @@ import type {
     CourseSalePatchInput,
     RequestMeta,
 } from "./course-sale.types.js";
+
+async function requireActiveCardType(id: string) {
+    const cardType = await findCardType(id);
+    if (!cardType?.isActive) {
+        throw new ApiError(HTTP_STATUS.BAD_REQUEST, "Select an active Card Plan.");
+    }
+}
 
 export async function list(user: AuthUser, query: any) {
     const where: any = {};
@@ -35,6 +43,7 @@ export async function getById(id: string) {
 }
 
 export async function create(user: AuthUser, input: CourseSaleInput, meta?: RequestMeta) {
+    if (input.cardTypeId) await requireActiveCardType(input.cardTypeId);
     const numberOfCourses = input.numberOfCourses ?? 1;
     const pricePerCourse = Number(input.pricePerCourse);
     const discount = Number(input.discount ?? 0);
@@ -49,7 +58,8 @@ export async function create(user: AuthUser, input: CourseSaleInput, meta?: Requ
         discount,
         totalAmount,
         customerId: input.customerId,
-        membershipType: input.membershipType,
+        membershipType: input.cardTypeId ? "OTHER" : (input.membershipType ?? "OTHER"),
+        cardTypeId: input.cardTypeId,
         createdById: user.id,
         updatedById: user.id,
     });
@@ -72,6 +82,9 @@ export async function update(
 ) {
     const found = await courseSaleRepository.findById(id);
     if (!found) throw new ApiError(HTTP_STATUS.NOT_FOUND, MESSAGES.BRANCH_NOT_FOUND);
+    if (input.cardTypeId && input.cardTypeId !== found.cardTypeId) {
+        await requireActiveCardType(input.cardTypeId);
+    }
 
     const numberOfCourses = input.numberOfCourses ?? found.numberOfCourses;
     const pricePerCourse =
@@ -90,7 +103,9 @@ export async function update(
         ...(input.discount !== undefined ? { discount } : {}),
         totalAmount,
         ...(input.customerId !== undefined ? { customerId: input.customerId } : {}),
-        ...(input.membershipType !== undefined ? { membershipType: input.membershipType } : {}),
+        cardTypeId: input.cardTypeId,
+        membershipType:
+            input.cardTypeId !== undefined ? "OTHER" : input.membershipType,
     });
     await writeAudit({
         userId: user.id,

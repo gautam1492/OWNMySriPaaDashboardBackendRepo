@@ -73,6 +73,57 @@ describe("sale service amount bounds", () => {
         );
     });
 
+    it("still reports success when the audit entry cannot be written", async () => {
+        vi.mocked(auditService.writeAudit).mockRejectedValue(new Error("audit down"));
+
+        await expect(saleService.createSale(user, saleInput() as never)).resolves.toMatchObject({
+            id: "sale-1",
+        });
+    });
+
+    it("keeps a saved product and its name when it is no longer active", async () => {
+        const stored = {
+            id: "sale-1",
+            branchId: "branch-1",
+            branch: { name: "Main" },
+            date: new Date("2026-09-04"),
+            totalAmount: 5000,
+            entryType: "OTC",
+        };
+        vi.mocked(saleRepository.findById).mockResolvedValue({
+            ...stored,
+            items: [{ itemId: "item-1", itemNameSnapshot: "Old name" }],
+        } as never);
+        vi.mocked(itemRepository.findActiveByIds).mockResolvedValue([]);
+        vi.mocked(saleRepository.replaceItemsAndUpdate).mockResolvedValue({
+            ...stored,
+            totalAmount: 500,
+        } as never);
+
+        await saleService.updateSale(user, "sale-1", saleInput() as never);
+
+        expect(saleRepository.replaceItemsAndUpdate).toHaveBeenCalledWith(
+            "sale-1",
+            expect.anything(),
+            [expect.objectContaining({ itemNameSnapshot: "Old name" })],
+        );
+        expect(auditService.writeAudit).toHaveBeenCalledWith(
+            expect.objectContaining({
+                metadata: {
+                    before: expect.objectContaining({ totalAmount: "5000" }),
+                    after: expect.objectContaining({ totalAmount: "500" }),
+                },
+            }),
+        );
+        await expect(
+            saleService.updateSale(
+                user,
+                "sale-1",
+                saleInput({ entryType: "DOCTOR_PRESCRIBED_MEDICINE" }) as never,
+            ),
+        ).rejects.toMatchObject({ message: MESSAGES.ITEMS_INACTIVE });
+    });
+
     it("rejects an individual line total above the DECIMAL(12,2) limit before persistence", async () => {
         const input = saleInput({
             items: [{ itemId: "item-1", unitSold: 100_000, unitPrice: 100_000 }],
@@ -118,8 +169,8 @@ describe("sale service amount bounds", () => {
                 unitSold: 1,
                 unitPrice: 999_999_999.99,
             })),
-            gstPercentage: 100,
-            sgstPercentage: 100,
+            gstPercentage: 50,
+            sgstPercentage: 50,
         });
         expect(saleSchema.safeParse(input).success).toBe(true);
 

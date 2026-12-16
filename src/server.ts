@@ -14,12 +14,15 @@ const invitationExpiryTimer = setInterval(() => {
     });
 }, 60_000);
 invitationExpiryTimer.unref();
-const dailyDataReminderTimer = setInterval(() => {
-    void sendDailyDataReminders().catch((error) => {
-        logger.error(safeErrorMetadata(error), "Daily data reminder job failed");
-    });
-}, 60_000);
-dailyDataReminderTimer.unref();
+const dailyDataReminderTimer =
+    env.DAILY_DATA_REMINDER_SCHEDULER === "server"
+        ? setInterval(() => {
+              void sendDailyDataReminders().catch((error) => {
+                  logger.error(safeErrorMetadata(error), "Daily data reminder job failed");
+              });
+          }, 60_000)
+        : undefined;
+dailyDataReminderTimer?.unref();
 
 async function start() {
     // Fail fast with an actionable message instead of a stack dump on the first
@@ -30,9 +33,11 @@ async function start() {
         void processExpiredInvitations().catch((error) => {
             logger.error(safeErrorMetadata(error), "Initial invitation expiry sweep failed");
         });
-        void sendDailyDataReminders().catch((error) => {
-            logger.error(safeErrorMetadata(error), "Initial daily data reminder run failed");
-        });
+        if (dailyDataReminderTimer) {
+            void sendDailyDataReminders().catch((error) => {
+                logger.error(safeErrorMetadata(error), "Initial daily data reminder run failed");
+            });
+        }
     } catch (error) {
         const host = (() => {
             try {

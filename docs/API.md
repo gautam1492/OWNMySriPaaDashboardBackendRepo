@@ -294,7 +294,7 @@ This expanded section explains the prerequisites and permission checks behind th
 
 ### Requirements before making requests
 
-1. **Run the backend and database.** The API uses Node.js/Express and Prisma with MySQL. The package currently declares Node.js `>=24.21.0` and npm `>=12.1.0`.
+1. **Run the backend and database.** The API uses Node.js/Express and Prisma with MySQL. The package currently declares Node.js `>=24.14.0` and npm `>=11.11.1`.
 2. **Configure the required environment values.** At minimum, set `DATABASE_URL` and a `JWT_ACCESS_SECRET` at least 32 characters long. `PORT` defaults to `5000`; `CORS_ORIGIN` defaults to `http://localhost:5173` and accepts comma-separated origins; `COOKIE_SECURE` defaults to `false` for local development. Access and refresh lifetimes default to `15m` and `7d`.
 3. **Prepare the database.** Generate the Prisma client, apply migrations, and seed the initial roles/permissions/users for the environment. The API cannot serve useful database-backed operations until migrations are applied and the database is reachable.
 4. **Sign in.** Call `POST /api/v1/auth/login` and preserve the response cookies. Browser clients must send credentials on subsequent requests. Non-browser clients should store and resend cookies securely.

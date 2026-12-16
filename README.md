@@ -18,7 +18,7 @@ Node.js, TypeScript, Express 5, Prisma 6, MySQL, Zod, JWT, bcryptjs, Brevo trans
 
 ## Requirements
 
-- Node.js `>=24.21.0` and npm `>=12.1.0` (per `package.json`).
+- Node.js `>=24.14.0` and npm `>=11.11.1` (per `package.json`).
 - MySQL database.
 - HTTPS frontend and API origins in production.
 
@@ -93,10 +93,22 @@ scripts/              maintenance and operational scripts
 2. Configure `NODE_ENV=production`, a strong random `JWT_ACCESS_SECRET`, HTTPS `FRONTEND_URL`, and exact frontend origins in `CORS_ORIGIN`.
    The API trusts one proxy hop by default in production (Render). Set `TRUST_PROXY_HOPS` explicitly if your host uses a different proxy chain; avoid trusting all proxies.
 3. Configure `BREVO_API_KEY` as a deployment secret and set `BREVO_SENDER_EMAIL` to a sender address verified in Brevo. For a separate frontend/API site, use `COOKIE_SECURE=true`, `COOKIE_SAME_SITE=none`, and HTTPS on both sites.
-4. Build the API with `npm ci`, `npm run db:generate`, and `npm run build`.
+4. Install dependencies with `npm ci --omit=dev`, then run `npm run build` to generate the Prisma client and compile the API. For ZIP hosting, use `server.js` as the entry file.
 5. Run `npm run db:deploy` as a release step, then start with `npm start`. Do not run seed commands against production.
 6. Configure the frontend's `VITE_API_BASE_URL` to the deployed HTTPS API base, including `/api/v1`. The frontend calls this URL directly; no Vite development proxy is involved.
 7. Verify `/health`, `/health/ready`, login/refresh/logout, invitation and password-reset links, email delivery, role and branch boundaries, and the deployed CORS/cookie behavior.
+
+### Daily data reminders on Hostinger
+
+Set `DAILY_DATA_REMINDER_SCHEDULER=cron` in the deployed application's environment and redeploy to switch off the web server's reminder timer. Keep `NODE_ENV=production` and the existing database and Brevo settings. In hPanel under **Advanced → Cron Jobs**, use the following command for Node.js 24, replacing `USER` and `DOMAIN` with your hosting username and backend domain.
+
+```bash
+/opt/alt/alt-nodejs24/root/bin/node --env-file=/home/USER/domains/DOMAIN/hbuilds/config/.env /home/USER/domains/DOMAIN/hbuilds/current/nodejs/dist/src/jobs/daily-data-reminder.js
+```
+
+For the default 8 PM India time schedule, create two entries with that command. Use `30,45 14 * * *` and `0,15 15 * * *` in UTC. The later runs allow failed deliveries to retry after their 10-minute claims expire. If you change the business time or timezone, update the cron schedules too.
+
+Check the cron output for `Daily data reminder run finished` and its delivery counts. A failed delivery produces a nonzero exit status. The job skips reminders already recorded as sent. If Brevo accepts a message and the process stops before saving the delivery record, a later run can send it again.
 
 ## Security and API references
 
