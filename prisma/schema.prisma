@@ -372,21 +372,37 @@ model ServiceSale {
   @@index([branchId, date])
 }
 
+model ConsultingDoctor {
+  id        String         @id @default(cuid())
+  name      String         @unique @db.VarChar(160)
+  isActive  Boolean        @default(true)
+  visits    PatientVisit[]
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  @@index([isActive])
+}
+
 model PatientVisit {
-  id               String   @id @default(cuid())
-  date             DateTime @db.Date
+  id               String            @id @default(cuid())
+  date             DateTime          @db.Date
   branchId         String
+  doctorId         String?
   newPatients      Int
   followupPatients Int
-  branch           Branch   @relation(fields: [branchId], references: [id])
+  branch           Branch            @relation(fields: [branchId], references: [id])
+  doctor           ConsultingDoctor? @relation(fields: [doctorId], references: [id], onDelete: Restrict)
   createdById      String
   updatedById      String
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  // Older entries have no doctor (NULL); MySQL allows several NULLs in a unique index.
+  @@unique([date, branchId, doctorId])
   @@index([date])
   @@index([branchId, date])
+  @@index([doctorId])
 }
 
 model FeedbackEntry {
@@ -442,14 +458,14 @@ model Course {
 }
 
 model CardType {
-  id           String     @id @default(cuid())
-  name         String     @unique @db.VarChar(160)
-  defaultPrice Decimal    @db.Decimal(12, 2)
-  isActive     Boolean    @default(true)
+  id           String       @id @default(cuid())
+  name         String       @unique @db.VarChar(160)
+  defaultPrice Decimal      @db.Decimal(12, 2)
+  isActive     Boolean      @default(true)
   sales        CardSale[]
   courseSales  CourseSale[]
-  createdAt    DateTime   @default(now())
-  updatedAt    DateTime   @updatedAt
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
 
   @@index([isActive])
   @@index([name])

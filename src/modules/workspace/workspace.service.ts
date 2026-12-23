@@ -73,7 +73,10 @@ export async function summary(user: AuthUser, requestedBranchId?: string) {
             ? prisma.serviceSale.count({ where })
             : Promise.resolve(null),
         canAccessModule(user, "visits")
-            ? prisma.patientVisit.count({ where })
+            ? // One log per centre per day, however many doctors it has rows for.
+              prisma.patientVisit
+                  .groupBy({ by: ["date", "branchId"], where })
+                  .then((days) => days.length)
             : Promise.resolve(null),
         canAccessModule(user, "feedback")
             ? prisma.feedbackEntry.count({ where })

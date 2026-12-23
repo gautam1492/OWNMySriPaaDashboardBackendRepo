@@ -1,23 +1,32 @@
 import { HTTP_STATUS } from "../../constants/httpStatus.js";
 import { MESSAGES } from "../../constants/messages.js";
+import { ROLES } from "../../constants/roles.js";
 import { asDate } from "../../utils/dates.js";
 import { ApiError } from "../../utils/ApiError.js";
 import { branchFilter } from "../../utils/branchScope.js";
 import { ensureBranchAccess } from "../branches/branch-access.js";
 import { writeAudit } from "../audit/audit.service.js";
+import * as doctorRepository from "../consulting-doctors/consulting-doctor.repository.js";
 import * as visitRepository from "./patient-visit.repository.js";
 import type {
     AuthUser,
     RequestMeta,
-    VisitInput,
+    VisitDayInput,
     VisitListQuery,
-    VisitPatchInput,
 } from "./patient-visit.types.js";
 
 export async function list(user: AuthUser, query: VisitListQuery) {
-    const branch = branchFilter(user, query.branchId);
-    const where = {
-        ...branch,
+    return visitRepository.list({
+        where: listFilter(user, query),
+        skip: (query.page - 1) * query.limit,
+        take: query.limit,
+    });
+}
+
+function listFilter(user: AuthUser, query: VisitListQuery) {
+    return {
+        ...branchFilter(user, query.branchId),
+        ...(query.doctorId ? { doctorId: query.doctorId } : {}),
         ...(query.startDate || query.endDate
             ? {
                   date: {
@@ -27,55 +36,68 @@ export async function list(user: AuthUser, query: VisitListQuery) {
               }
             : {}),
     };
-    return visitRepository.list({
-        where,
+}
+
+export async function listDays(user: AuthUser, query: VisitListQuery) {
+    return visitRepository.listDays({
+        where: listFilter(user, { ...query, doctorId: undefined }),
+        doctorId: query.doctorId,
         skip: (query.page - 1) * query.limit,
         take: query.limit,
     });
 }
 
-export async function create(user: AuthUser, input: VisitInput, meta?: RequestMeta) {
+export async function deleteDay(
+    user: AuthUser,
+    input: { date: string; branchId: string },
+    meta?: RequestMeta,
+) {
     await ensureBranchAccess(user, input.branchId);
-    const created = await visitRepository.create({
-        ...input,
-        date: asDate(input.date),
-        createdById: user.id,
-        updatedById: user.id,
-    });
+    const { count } = await visitRepository.deleteDay(asDate(input.date), input.branchId);
     await writeAudit({
         userId: user.id,
-        action: "PATIENT_VISIT_CREATED",
+        action: "PATIENT_VISIT_DAY_DELETED",
         resourceType: "PATIENT_VISIT",
-        resourceId: created.id,
+        metadata: { branchId: input.branchId, date: input.date, deletedRows: count },
         ipAddress: meta?.ip,
         userAgent: meta?.userAgent,
     });
-    return created;
 }
 
-export async function update(user: AuthUser, id: string, input: VisitPatchInput) {
-    const found = await visitRepository.findById(id);
-    if (!found) throw new ApiError(HTTP_STATUS.NOT_FOUND, MESSAGES.PATIENT_VISIT_NOT_FOUND);
-    await ensureBranchAccess(user, found.branchId);
-    return visitRepository.update(found.id, {
-        ...input,
-        ...(input.date ? { date: asDate(input.date) } : {}),
-        updatedById: user.id,
-    });
-}
-
-export async function deleteVisit(user: AuthUser, id: string, meta?: RequestMeta) {
-    const found = await visitRepository.findById(id);
-    if (!found) throw new ApiError(HTTP_STATUS.NOT_FOUND, MESSAGES.PATIENT_VISIT_NOT_FOUND);
-    await ensureBranchAccess(user, found.branchId);
-    await visitRepository.remove(id);
+export async function saveDay(user: AuthUser, input: VisitDayInput, meta?: RequestMeta) {
+    await ensureBranchAccess(user, input.branchId);
+    // Removing the older entry deletes a record, so saving rights are not enough.
+    if (
+        input.removeOlderEntry &&
+        user.role !== ROLES.SUPER_ADMIN &&
+        !user.permissions.includes("visits.delete")
+    ) {
+        throw new ApiError(HTTP_STATUS.FORBIDDEN, MESSAGES.INSUFFICIENT_PERMISSIONS);
+    }
+    const doctorIds = input.rows.map((row) => row.doctorId);
+    const active = await doctorRepository.findActiveByIds(doctorIds);
+    if (active.length !== doctorIds.length) {
+        throw new ApiError(HTTP_STATUS.UNPROCESSABLE, MESSAGES.VISIT_DOCTORS_INVALID);
+    }
+    const { entries, removedOlder } = await visitRepository.saveDay(
+        asDate(input.date),
+        input.branchId,
+        input.rows,
+        user.id,
+        input.removeOlderEntry,
+    );
     await writeAudit({
         userId: user.id,
-        action: "PATIENT_VISIT_DELETED",
+        action: "PATIENT_VISIT_DAY_SAVED",
         resourceType: "PATIENT_VISIT",
-        resourceId: id,
-        metadata: { branchId: found.branchId },
+        metadata: {
+            branchId: input.branchId,
+            date: input.date,
+            doctors: input.rows.length,
+            removedOlderEntries: removedOlder,
+        },
         ipAddress: meta?.ip,
         userAgent: meta?.userAgent,
     });
+    return entries;
 }

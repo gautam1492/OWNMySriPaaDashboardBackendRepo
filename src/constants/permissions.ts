@@ -42,6 +42,12 @@ export const PERMISSIONS = {
     VISITS_UPDATE: "visits.update",
     VISITS_DELETE: "visits.delete",
 
+    // ── Consulting doctors (the list used by patient visit logs) ─────────
+    // Admin and Director hold these by default; other roles need an explicit grant.
+    CONSULTING_DOCTORS_CREATE: "consultingDoctors.create",
+    CONSULTING_DOCTORS_UPDATE: "consultingDoctors.update",
+    CONSULTING_DOCTORS_DELETE: "consultingDoctors.delete",
+
     // ── Feedback module ──────────────────────────────────────────────────
     FEEDBACK_READ: "feedback.read",
     FEEDBACK_CREATE: "feedback.create",
@@ -167,6 +173,7 @@ export const MODULES = [
     "sales",
     "serviceSales",
     "visits",
+    "consultingDoctors",
     "feedback",
     "courses",
     "cards",
